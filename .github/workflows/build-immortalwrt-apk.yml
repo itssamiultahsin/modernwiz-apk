@@ -25,17 +25,14 @@ jobs:
 
       - name: Prepare ModernWiz source
         run: |
-          if [ ! -f Makefile ]; then
-            ZIP=$(find . -maxdepth 1 -type f -iname '*modern-wiz*.zip' -print -quit)
-            test -n "$ZIP" || { echo 'Upload the ModernWiz source ZIP to the repository root.'; exit 1; }
-            mkdir source
-            unzip -q "$ZIP" -d source
-            SRC=$(find source -mindepth 1 -maxdepth 2 -name Makefile -printf '%h\n' | head -n1)
-            test -n "$SRC" || { echo 'Could not find the theme Makefile in the ZIP.'; exit 1; }
-            cp -a "$SRC"/. .
-          fi
-          test -f Makefile
-          test -d root
+          ZIP=$(find . -maxdepth 1 -type f -iname '*modern-wiz*.zip' -print -quit)
+          test -n "$ZIP" || { echo 'Upload the ModernWiz source ZIP to the repository root.'; exit 1; }
+          mkdir -p "$RUNNER_TEMP/modernwiz-source"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/modernwiz-source"
+          SRC=$(find "$RUNNER_TEMP/modernwiz-source" -mindepth 1 -maxdepth 3 -name Makefile -printf '%h\n' | head -n1)
+          test -n "$SRC" || { echo 'Could not find the theme Makefile in the ZIP.'; exit 1; }
+          test -d "$SRC/root" || { echo 'The source ZIP has no root/ directory.'; exit 1; }
+          echo "MODERNWIZ_SRC=$SRC" >> "$GITHUB_ENV"
 
       - name: Download ImmortalWrt 25.12.2 Filogic SDK
         run: |
@@ -45,20 +42,27 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/immortalwrt-sdk.tar.zst" -C "$RUNNER_TEMP/sdk" --strip-components=1
           echo "SDK_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
 
-      - name: Prepare LuCI feed and ModernWiz package
+      - name: Prepare LuCI feed and register ModernWiz
         run: |
           cd "$SDK_DIR"
           ./scripts/feeds update luci
           ./scripts/feeds install -a -p luci
           mkdir -p feeds/luci/themes/luci-theme-modern-wiz
-          cp -a "$GITHUB_WORKSPACE/Makefile" "$GITHUB_WORKSPACE/root" feeds/luci/themes/luci-theme-modern-wiz/
+          cp -a "$MODERNWIZ_SRC"/. feeds/luci/themes/luci-theme-modern-wiz/
+          test -f feeds/luci/themes/luci-theme-modern-wiz/Makefile
           test -f feeds/luci/luci.mk
+          ./scripts/feeds install -p luci luci-theme-modern-wiz
+          test -e package/feeds/luci/luci-theme-modern-wiz || {
+            echo "ModernWiz feed registration did not create package/feeds/luci/luci-theme-modern-wiz"
+            find package/feeds/luci -maxdepth 3 -iname '*modern*wiz*' -print || true
+            exit 1
+          }
 
       - name: Build ModernWiz APK
         run: |
           cd "$SDK_DIR"
           make defconfig
-          make package/feeds/luci/themes/luci-theme-modern-wiz/compile -j"$(nproc)" V=s
+          make package/feeds/luci/luci-theme-modern-wiz/compile -j"$(nproc)" V=s
           APK=$(find bin/packages -type f -name 'luci-theme-modern-wiz*.apk' -print -quit)
           test -n "$APK" || { echo 'Build completed but no ModernWiz APK was found.'; exit 1; }
           cp "$APK" "$GITHUB_WORKSPACE/"
