@@ -1,0 +1,58 @@
+{#
+ luci-theme-modern-wiz login page. Derived from luci-theme-bootstrap's sysauth.ut,
+ Copyright 2022 Jo-Philipp Wich <jo@mein.io>
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+{%
+	const board = ubus.call('system', 'board');
+-%}
+
+{% include('header', { blank_page: true }) %}
+
+<div class="mwz-login">
+	<div class="mwz-brand">
+		<strong>{{ striptags(board?.hostname ?? '?') }}</strong>
+		<small>{{ striptags(board?.model ?? '') }}{% if (board?.release?.version): %} · {{ striptags(board.release.distribution ?? '') }} {{ striptags(board.release.version) }}{% endif %}</small>
+	</div>
+
+	<div class="mwz-login-body">
+		<h1>Your network, <span class="grad">calmly</span> under <span class="grad">control.</span></h1>
+
+		<form method="post" class="mwz-login-card">
+			<div>
+				<h2>{{ _('Authorization Required') }}</h2>
+				<p>{{ _('Please enter your username and password.') }}</p>
+			</div>
+
+			{% if (fuser): %}
+			<div class="alert-message error">
+				{{ _('Invalid username and/or password! Please try again.') }}
+			</div>
+			{% endif %}
+
+			<label for="luci_username">{{ _('Username') }}
+				<input name="luci_username" id="luci_username" type="text" autocomplete="username" value="{{ entityencode(duser, true) }}">
+			</label>
+			<label for="luci_password">{{ _('Password') }}
+				<input name="luci_password" id="luci_password" type="password" autocomplete="current-password">
+			</label>
+
+			<button type="submit" class="btn cbi-button-positive important">{{ _('Log in') }}</button>
+		</form>
+	</div>
+
+	<footer>
+		Powered by {{ version.luciname }} ({{ version.luciversion }}) / {{ version.distname }} {{ version.distversion }}
+	</footer>
+</div>
+
+<script>
+	(function() {
+		var u = document.getElementById('luci_username'),
+		    p = document.getElementById('luci_password');
+		(u && !u.value ? u : p).focus();
+	})();
+</script>
+
+{% include('footer', { blank_page: true }) %}
