@@ -114,6 +114,8 @@ jobs:
           cp -a "$MODERNWIZ_SRC"/. feeds/luci/themes/luci-theme-modern-wiz/
           test -f feeds/luci/themes/luci-theme-modern-wiz/Makefile
           test -f feeds/luci/luci.mk
+          # Refresh the feed index to include ModernWiz
+          ./scripts/feeds update -i luci
 
           ./scripts/feeds install -p luci luci-theme-modern-wiz
           test -e package/feeds/luci/luci-theme-modern-wiz
