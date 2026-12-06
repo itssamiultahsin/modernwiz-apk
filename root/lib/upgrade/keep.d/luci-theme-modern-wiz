@@ -1,0 +1,6 @@
+/usr/share/ucode/luci/template/themes/modern-wiz/
+/usr/share/rpcd/acl.d/luci-theme-modern-wiz.json
+/www/luci-static/modern-wiz/
+/www/luci-static/resources/menu-modern-wiz.js
+/www/luci-static/resources/modern-wiz/
+/lib/upgrade/keep.d/luci-theme-modern-wiz
