@@ -1,0 +1,201 @@
+#
+# ModernWiz — ImmortalWrt SDK build & GitHub Release workflow
+# Builds the architecture-independent APK for ImmortalWrt 25.12.2
+#
+# Repository root must contain luci-theme-modern-wiz-main.zip
+# (the original ModernWiz source ZIP).
+#
+# Run manually from Actions, or automatically on pushes to main/master.
+#
+
+name: "Build & Release (ImmortalWrt SDK)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Source branch to build"
+        required: true
+        default: "main"
+      force_release:
+        description: "Publish/update the release even if the tag already exists"
+        type: boolean
+        required: false
+        default: false
+
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Dhaka
+  SDK_URL: https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic/immortalwrt-sdk-25.12.2-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+  SDK_SHA256: 03c688afec12a97ab2d28daa6469a467be18a7d123da6b278002f897de66ef62
+
+jobs:
+  # ── 1. Read package version from the Makefile inside the source ZIP ─────────
+  job_check:
+    name: "Check package version"
+    runs-on: ubuntu-24.04
+    outputs:
+      pkg_version: ${{ steps.version.outputs.pkg_version }}
+      pkg_release: ${{ steps.version.outputs.pkg_release }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.ref_name }}
+
+      - name: Resolve package metadata
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="$(find . -maxdepth 1 -type f -iname '*modern-wiz*.zip' -print -quit)"
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Put the original ModernWiz source ZIP in the repository root."
+            exit 1
+          fi
+
+          MAKEFILE="$(unzip -Z1 "$ZIP" | grep -E '^[^/]+/Makefile$' | head -n1)"
+          if [ -z "$MAKEFILE" ]; then
+            echo "ERROR: Makefile not found at the top level of the ZIP."
+            exit 1
+          fi
+
+          PKG_VERSION="$(unzip -p "$ZIP" "$MAKEFILE" | sed -n 's/^PKG_VERSION:=//p' | head -n1 | tr -d '[:space:]')"
+          PKG_RELEASE="$(unzip -p "$ZIP" "$MAKEFILE" | sed -n 's/^PKG_RELEASE:=//p' | head -n1 | tr -d '[:space:]')"
+          PKG_RELEASE="${PKG_RELEASE:-1}"
+
+          if [ -z "$PKG_VERSION" ]; then
+            echo "ERROR: Could not read PKG_VERSION from the source Makefile."
+            exit 1
+          fi
+
+          RELEASE_TAG="v${PKG_VERSION}-r${PKG_RELEASE}"
+          echo "pkg_version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
+          echo "pkg_release=$PKG_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Package: luci-theme-modern-wiz $RELEASE_TAG"
+
+  # ── 2. Build APK using the matching ImmortalWrt Filogic SDK ─────────────────
+  job_build:
+    name: "Build APK — ImmortalWrt 25.12.2 / MediaTek Filogic"
+    needs: job_check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.ref_name }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3 python3-setuptools rsync unzip zlib1g-dev file wget zstd
+
+      - name: Extract ModernWiz source ZIP
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="$(find . -maxdepth 1 -type f -iname '*modern-wiz*.zip' -print -quit)"
+          test -n "$ZIP" || { echo "ModernWiz ZIP missing from repository root"; exit 1; }
+
+          mkdir -p "$RUNNER_TEMP/modernwiz-source"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/modernwiz-source"
+          SRC_DIR="$(find "$RUNNER_TEMP/modernwiz-source" -mindepth 1 -maxdepth 2 -type f -name Makefile -printf '%h\n' | head -n1)"
+
+          test -n "$SRC_DIR"
+          test -d "$SRC_DIR/root"
+          test -f "$SRC_DIR/Makefile"
+          echo "MODERNWIZ_SRC=$SRC_DIR" >> "$GITHUB_ENV"
+
+      - name: Download and verify ImmortalWrt SDK
+        run: |
+          set -euo pipefail
+          wget -q "$SDK_URL" -O "$RUNNER_TEMP/immortalwrt-sdk.tar.zst"
+          echo "$SDK_SHA256  $RUNNER_TEMP/immortalwrt-sdk.tar.zst" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/immortalwrt-sdk"
+          tar --zstd -xf "$RUNNER_TEMP/immortalwrt-sdk.tar.zst" \
+            -C "$RUNNER_TEMP/immortalwrt-sdk" --strip-components=1
+          echo "SDK_DIR=$RUNNER_TEMP/immortalwrt-sdk" >> "$GITHUB_ENV"
+
+      - name: Update LuCI feed and add ModernWiz package
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+
+          # Use the LuCI feed configured for this ImmortalWrt SDK.
+          ./scripts/feeds update luci
+
+          # This is the package location specified by ModernWiz's README.
+          mkdir -p feeds/luci/themes/luci-theme-modern-wiz
+          cp -a "$MODERNWIZ_SRC"/. feeds/luci/themes/luci-theme-modern-wiz/
+
+          test -f feeds/luci/themes/luci-theme-modern-wiz/Makefile
+          test -f feeds/luci/luci.mk
+
+          # Register the package in the SDK's package/feeds tree.
+          ./scripts/feeds install -p luci luci-theme-modern-wiz
+          test -e package/feeds/luci/luci-theme-modern-wiz
+
+      - name: Configure and compile APK
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+
+          # Equivalent to selecting LuCI > Themes > luci-theme-modern-wiz
+          # as a module in make menuconfig.
+          printf '%s\n' 'CONFIG_PACKAGE_luci-theme-modern-wiz=m' > .config
+          make defconfig
+
+          make package/feeds/luci/luci-theme-modern-wiz/clean
+          make package/feeds/luci/luci-theme-modern-wiz/compile -j"$(nproc)" V=s
+
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          find bin/packages -type f -name 'luci-theme-modern-wiz*.apk' \
+            -exec cp -v {} "$GITHUB_WORKSPACE/output/" \;
+
+          APK="$(find "$GITHUB_WORKSPACE/output" -maxdepth 1 -type f -name 'luci-theme-modern-wiz*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "ERROR: Build finished but no APK was found."
+            find bin/packages -type f | sort | tail -100
+            exit 1
+          fi
+
+          cd "$GITHUB_WORKSPACE/output"
+          sha256sum "$(basename "$APK")" > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-theme-modern-wiz-immortalwrt-25.12.2-filogic
+          path: |
+            output/*.apk
+            output/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.job_check.outputs.release_tag }}
+          name: "ModernWiz ${{ needs.job_check.outputs.release_tag }} — ImmortalWrt 25.12.2"
+          target_commitish: ${{ inputs.branch || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            output/*.apk
+            output/SHA256SUMS.txt
+          fail_on_unmatched_files: true
