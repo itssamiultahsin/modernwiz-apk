@@ -107,17 +107,24 @@ jobs:
         run: |
           set -euo pipefail
           cd "$SDK_DIR"
-          ./scripts/feeds update luci
+          
+          # Update all SDK feeds, not just LuCI
+          ./scripts/feeds update -a
 
-          # ModernWiz README specifies this location inside the LuCI feed.
+          # Add ModernWiz to the LuCI feed
           mkdir -p feeds/luci/themes/luci-theme-modern-wiz
           cp -a "$MODERNWIZ_SRC"/. feeds/luci/themes/luci-theme-modern-wiz/
+
           test -f feeds/luci/themes/luci-theme-modern-wiz/Makefile
           test -f feeds/luci/luci.mk
-          # Refresh the feed index to include ModernWiz
+
+          # Refresh LuCI's package index to include ModernWiz
           ./scripts/feeds update -i luci
 
-          ./scripts/feeds install -p luci luci-theme-modern-wiz
+          # Install package definitions from all configured feeds
+          ./scripts/feeds install -a
+
+          # Confirm ModernWiz is registered
           test -e package/feeds/luci/luci-theme-modern-wiz
 
       - name: Compile ModernWiz APK
