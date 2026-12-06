@@ -1,0 +1,19 @@
+{
+	"luci-theme-modern-wiz": {
+		"description": "Grant read access to the data shown on the Modern Wiz overview dashboard",
+		"read": {
+			"file": {
+				"/sys/class/thermal/thermal_zone0/temp": [ "read" ]
+			},
+			"ubus": {
+				"file": [ "read" ],
+				"iwinfo": [ "assoclist" ],
+				"luci": [ "getRealtimeStats", "getMountPoints", "getBuiltinEthernetPorts" ],
+				"luci-rpc": [ "getNetworkDevices", "getDHCPLeases", "getWirelessDevices" ],
+				"mwan3": [ "status" ],
+				"network.interface": [ "dump" ],
+				"system": [ "board", "info" ]
+			}
+		}
+	}
+}
